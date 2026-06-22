@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <title>La Chute de Shadow</title>
+    <style>
+        body { 
+            background-color: #0a0a0a; 
+            color: white; 
+            text-align: center; 
+            font-family: 'Courier New', Courier, monospace; 
+            margin: 0;
+            padding: 20px;
+        }
+        canvas { 
+            background-color: #1a1a1a; 
+            border: 4px solid #555; 
+            box-shadow: 0 0 30px #ff000055; 
+            border-radius: 10px;
+        }
+        h1 { color: #ff3333; text-transform: uppercase; letter-spacing: 3px; }
+        p { color: #aaa; }
+    </style>
+</head>
+<body>
+    <h1>La Chute de Shadow</h1>
+    <p>Clique sur le jeu d'abord !<br>Utilise <b>Flèches Haut/Bas</b> ou <b>Z/S</b> pour esquiver.</p>
+    
+    <canvas id="gameCanvas" width="900" height="600"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // --- DEBUG IMAGES ---
+        let erreurImage = "";
+        
+        const imgJoueur = new Image(); 
+        imgJoueur.src = 'joueur.png';
+        imgJoueur.onerror = () => { erreurImage = "L'image du JOUEUR (joueur.png) n'est pas trouvée."; };
+
+        const imgEnnemi = new Image(); 
+        imgEnnemi.src = 'ennemi.png';
+        imgEnnemi.onerror = () => { erreurImage = "L'image de l'ENNEMI (ennemi.png) n'est pas trouvée."; };
+
+        const imgBoss = new Image(); 
+        imgBoss.src = 'boss.jpg';
+        imgBoss.onerror = () => { erreurImage = "L'image du BOSS (boss.jpg) n'est pas trouvée."; };
+
+        // --- VARIABLES DU JEU ---
+        let frame = 0;
+        let state = 'playing';
+        let score = 0;
+
+        const player = { x: 50, y: 250, w: 80, h: 110, speed: 7, hp: 100, maxHp: 100 };
+        const boss = { x: 650, y: 150, w: 200, h: 300, speed: 2.5, hp: 600, maxHp: 600, active: false, dir: 1 };
+
+        const bullets = [];
+        const enemies = [];
+        const bossBullets = [];
+
+        // --- NOUVEAUX CONTRÔLES BLINDÉS ---
+        const keys = { up: false, down: false };
+        
+        window.addEventListener('keydown', e => {
+            const k = e.key.toLowerCase();
+            if (k === 'arrowup' || k === 'z' || k === 'w') { keys.up = true; e.preventDefault(); }
+            if (k === 'arrowdown' || k === 's') { keys.down = true; e.preventDefault(); }
+        });
+        
+        window.addEventListener('keyup', e => {
+            const k = e.key.toLowerCase();
+            if (k === 'arrowup' || k === 'z' || k === 'w') keys.up = false;
+            if (k === 'arrowdown' || k === 's') keys.down = false;
+        });
+
+        // --- LOGIQUE DU JEU ---
+        function update() {
+            if (state !== 'playing') return;
+
+            // Mouvement Joueur
+            if (keys.up && player.y > 0) player.y -= player.speed;
+            if (keys.down && player.y < canvas.height - player.h) player.y += player.speed;
+
+            // Tirs
+            if (frame % 12 === 0) {
+                bullets.push({ x: player.x + player.w - 20, y: player.y + player.h/2 - 10, w: 25, h: 15, speed: 12 });
+            }
+
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                bullets[i].x += bullets[i].speed;
+                if (bullets[i].x > canvas.width) bullets.splice(i, 1);
+            }
+
+            // Phase 1 : Ennemis
+            if (!boss.active) {
+                if (frame % 50 === 0) {
+                    enemies.push({ x: canvas.width, y: Math.random() * (canvas.height - 80), w: 60, h: 80, speed: 4 + Math.random() * 3 });
+                }
+                if (frame > 600) { // Ramené à 10 secondes pour tester plus vite
+                    boss.active = true;
+                    enemies.length = 0;
+                }
+            }
+
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                let e = enemies[i];
+                e.x -= e.speed;
+                
+                if (checkCollision(player, e)) {
+                    player.hp -= 15;
+                    enemies.splice(i, 1);
+                    if (player.hp <= 0) state = 'gameover';
+                    continue;
+                }
+
+                for (let j = bullets.length - 1; j >= 0; j--) {
+                    if (checkCollision(bullets[j], e)) {
+                        score += 50;
+                        enemies.splice(i, 1);
+                        bullets.splice(j, 1);
+                        break;
+                    }
+                }
+            }
+
+            // Phase 2 : Boss
+            if (boss.active) {
+                boss.y += boss.speed * boss.dir;
+                if (boss.y <= 0 || boss.y + boss.h >= canvas.height) boss.dir *= -1;
+
+                if (frame % 35 === 0) {
+                    bossBullets.push({ x: boss.x + 20, y: boss.y + boss.h/2, w: 30, h: 10, speed: -9 });
+                }
+
+                for (let i = bossBullets.length - 1; i >= 0; i--) {
+                    bossBullets[i].x += bossBullets[i].speed;
+                    if (checkCollision(bossBullets[i], player)) {
+                        player.hp -= 20;
+                        bossBullets.splice(i, 1);
+                        if (player.hp <= 0) state = 'gameover';
+                    }
+                }
+
+                for (let j = bullets.length - 1; j >= 0; j--) {
+                    if (checkCollision(bullets[j], boss)) {
+                        boss.hp -= 15;
+                        bullets.splice(j, 1);
+                        if (boss.hp <= 0) state = 'win';
+                    }
+                }
+            }
+
+            frame++;
+        }
+
+        // --- AFFICHAGE ---
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Message d'erreur si l'image plante
+            if (erreurImage !== "") {
+                ctx.fillStyle = 'red'; 
+                ctx.font = '20px Courier New'; 
+                ctx.fillText("ATTENTION: " + erreurImage, 20, 130);
+                ctx.fillText("Vérifie les noms et les extensions (.png ou .jpg)", 20, 160);
+            }
+
+            if (state === 'gameover') {
+                ctx.fillStyle = '#ff0000'; ctx.font = 'bold 40px Courier New'; 
+                ctx.fillText('SHADOW T\'A DÉVORÉ.', 250, 300); 
+                return;
+            }
+            if (state === 'win') {
+                ctx.fillStyle = '#ffd700'; ctx.font = 'bold 35px Courier New'; 
+                ctx.fillText('VICTOIRE !', 350, 300); 
+                return;
+            }
+
+            // Joueur
+            if (imgJoueur.complete && imgJoueur.naturalHeight !== 0) {
+                ctx.drawImage(imgJoueur, player.x, player.y, player.w, player.h);
+            } else {
+                ctx.fillStyle = 'blue'; ctx.fillRect(player.x, player.y, player.w, player.h);
+            }
+
+            // Tirs
+            ctx.fillStyle = '#ff6600';
+            bullets.forEach(b => { ctx.beginPath(); ctx.arc(b.x, b.y, b.h, 0, Math.PI*2); ctx.fill(); });
+
+            // Ennemis
+            enemies.forEach(e => {
+                if (imgEnnemi.complete && imgEnnemi.naturalHeight !== 0) {
+                    ctx.drawImage(imgEnnemi, e.x, e.y, e.w, e.h);
+                } else {
+                    ctx.fillStyle = 'purple'; ctx.fillRect(e.x, e.y, e.w, e.h);
+                }
+            });
+
+            // Boss
+            if (boss.active) {
+                if (imgBoss.complete && imgBoss.naturalHeight !== 0) {
+                    ctx.drawImage(imgBoss, boss.x, boss.y, boss.w, boss.h);
+                } else {
+                    ctx.fillStyle = 'darkred'; ctx.fillRect(boss.x, boss.y, boss.w, boss.h);
+                }
+                
+                ctx.fillStyle = 'red';
+                bossBullets.forEach(b => { ctx.fillRect(b.x, b.y, b.w, b.h); });
+
+                ctx.fillStyle = 'white'; ctx.font = '16px Courier New';
+                ctx.fillText('SHADOW', boss.x + 60, boss.y - 30);
+                ctx.fillStyle = '#333'; ctx.fillRect(boss.x, boss.y - 20, boss.w, 15);
+                ctx.fillStyle = 'red'; ctx.fillRect(boss.x, boss.y - 20, boss.w * (boss.hp / boss.maxHp), 15);
+            }
+
+            // UI
+            ctx.fillStyle = 'white'; ctx.font = '24px Courier New';
+            ctx.fillText('SCORE: ' + score, 20, 40);
+            ctx.fillStyle = '#333'; ctx.fillRect(20, 60, 200, 25);
+            ctx.fillStyle = '#00ffcc'; ctx.fillRect(20, 60, 200 * (Math.max(0, player.hp) / player.maxHp), 25);
+            ctx.fillStyle = 'white'; ctx.font = '16px Courier New'; ctx.fillText('SANTÉ', 25, 78);
+        }
+
+        function checkCollision(r1, r2) {
+            return !(r2.x > r1.x + r1.w || r2.x + r2.w < r1.x || r2.y > r1.y + r1.h || r2.y + r2.h < r1.y);
+        }
+
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+        
+        loop();
+    </script>
+</body>
+</html>
